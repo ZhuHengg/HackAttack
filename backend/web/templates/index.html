@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AISPM Outbound Guard — Detection Engine Demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Segoe UI, sans-serif; margin: 0; padding: 24px; background: #0f1117; color: #e6e6e6; }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  .sub { color: #9aa0ab; font-size: 13px; margin-bottom: 20px; }
+  .backend-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; margin-left: 8px; }
+  .backend-claude { background: #3d2f1f; color: #e0a458; }
+  .backend-ollama { background: #1f3d2a; color: #58e08c; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tab-btn { padding: 6px 14px; border-radius: 6px; border: 1px solid #333; background: #1a1d27; color: #ccc; cursor: pointer; font-size: 13px; }
+  .tab-btn.active { background: #2a4d8f; border-color: #2a4d8f; color: #fff; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  textarea { width: 100%; height: 140px; background: #1a1d27; color: #e6e6e6; border: 1px solid #333; border-radius: 6px; padding: 10px; font-family: monospace; font-size: 13px; }
+  input[type=file] { color: #ccc; }
+  button.run { margin-top: 10px; padding: 8px 20px; background: #2a4d8f; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  button.run:hover { background: #35609f; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
+  .card { background: #161923; border: 1px solid #262a36; border-radius: 8px; padding: 14px; }
+  .card h3 { margin: 0 0 10px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #9aa0ab; }
+  .stage-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #232733; font-size: 12px; }
+  .stage-row:last-child { border-bottom: none; }
+  .stage-name { color: #7ea8ff; font-weight: 600; }
+  .stage-count { color: #9aa0ab; }
+  .match-list { margin-top: 4px; }
+  .match-chip { display: inline-block; background: #232733; border-radius: 4px; padding: 2px 6px; margin: 2px; font-size: 11px; font-family: monospace; }
+  .risk-badge { display: inline-block; padding: 3px 12px; border-radius: 12px; font-weight: 700; font-size: 13px; }
+  .risk-low { background: #1f3d2a; color: #58e08c; }
+  .risk-medium { background: #3d3a1f; color: #e0d158; }
+  .risk-high { background: #3d1f1f; color: #e05858; }
+  .highlighted { line-height: 1.9; font-family: monospace; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  mark { border-radius: 3px; padding: 1px 3px; }
+  .mark-PERSON_NAME { background: #4a3d8f55; color: #b9a8ff; }
+  .mark-ORG_NAME { background: #8f4a7f55; color: #ffa8e8; }
+  .mark-ADDRESS { background: #4a7f8f55; color: #a8e8ff; }
+  .mark-EMAIL { background: #4a8f5f55; color: #a8ffbe; }
+  .mark-PHONE_NUMBER { background: #8f7a4a55; color: #ffe0a8; }
+  .mark-ACCOUNT_NUMBER { background: #8f4a4a55; color: #ffa8a8; }
+  .mark-IBAN { background: #8f4a4a55; color: #ffa8a8; }
+  .mark-TAX_ID { background: #8f4a4a55; color: #ffa8a8; }
+  .mark-PASSWORD { background: #d13a3a; color: #fff; }
+  .mark-API_KEY { background: #d13a3a; color: #fff; }
+  .mark-IP_ADDRESS { background: #6a4a8f55; color: #d0a8ff; }
+  pre.sanitized { white-space: pre-wrap; font-size: 13px; background: #10121a; padding: 10px; border-radius: 6px; }
+  table.mapping { width: 100%; font-size: 12px; border-collapse: collapse; }
+  table.mapping td { padding: 4px 6px; border-bottom: 1px solid #232733; }
+  .doc-flag { padding: 10px; border-radius: 6px; margin-top: 10px; font-size: 12px; }
+  .doc-flag.on { background: #3d1f1f; color: #ffb0b0; }
+  .doc-flag.off { background: #1a1d27; color: #6a707c; }
+  .co-flag { background: #3d2f1f; color: #ffd39c; padding: 8px; border-radius: 6px; font-size: 12px; margin-top: 6px; }
+  .pdf-imgs { display: flex; gap: 12px; }
+  .pdf-imgs img { max-width: 48%; border: 1px solid #333; border-radius: 4px; }
+  .mapping-warning { font-size: 11px; color: #e0a458; margin-top: 6px; }
+  .full-width { grid-column: 1 / -1; }
+  .loading { color: #7ea8ff; font-size: 12px; }
+</style>
+</head>
+<body>
+
+<h1>AISPM Outbound Guard — Detection Engine
+  <span class="backend-badge {{ 'backend-claude' if backend == 'claude' else 'backend-ollama' }}">
+    LLM: {{ backend }}
+  </span>
+</h1>
+<div class="sub">NER &rarr; Regex &rarr; Entropy &rarr; LLM Classifier, plus document-level MNPI pass and co-occurrence risk escalation.</div>
+
+<div class="tabs">
+  <div class="tab-btn active" data-tab="text">Text Input</div>
+  <div class="tab-btn" data-tab="pdf">PDF Upload</div>
+</div>
+
+<div class="panel active" id="panel-text">
+  <textarea id="text-input" placeholder="Paste text, e.g.&#10;Here's our production database password.&#10;db_password=abc123">Here's our production database password.
+db_password=abc123</textarea>
+  <br>
+  <label style="font-size:12px; color:#9aa0ab;">
+    <input type="checkbox" id="fast-mode"> Fast mode (skip LLM classifier + document pass — deterministic stages only, instant on local Ollama)
+  </label>
+  <br>
+  <button class="run" onclick="runText()">Analyze</button>
+</div>
+
+<div class="panel" id="panel-pdf">
+  <input type="file" id="pdf-input" accept="application/pdf">
+  <br>
+  <label style="font-size:12px; color:#9aa0ab;">
+    <input type="checkbox" id="fast-mode-pdf"> Fast mode (skip LLM classifier + document pass)
+  </label>
+  <div style="font-size:11px; color:#6a707c; margin-top:6px;">
+    Auto-routes: text-layer PDFs use Path A (in-place redaction, font-matched). Scanned/image PDFs auto-fall back to Path B (OCR — no font matching, flat-image output, less reliable on tables).
+  </div>
+  <br>
+  <button class="run" onclick="runPdf()">Analyze PDF</button>
+</div>
+
+<div id="loading" class="loading" style="display:none;">Running pipeline...</div>
+
+<div id="results" style="display:none;">
+  <div class="grid">
+    <div class="card">
+      <h3>Stage Trace</h3>
+      <div id="stage-trace"></div>
+    </div>
+    <div class="card">
+      <h3>Risk Score</h3>
+      <div id="risk-summary"></div>
+    </div>
+    <div class="card full-width">
+      <h3>Original Text (highlighted)</h3>
+      <div class="highlighted" id="highlighted-text"></div>
+    </div>
+    <div class="card">
+      <h3>Sanitized Output</h3>
+      <pre class="sanitized" id="sanitized-output"></pre>
+    </div>
+    <div class="card">
+      <h3>Reversible Mapping</h3>
+      <div class="mapping-warning">Demo only — mapping stays internal in production, never leaves this component.</div>
+      <table class="mapping" id="mapping-table"></table>
+    </div>
+    <div class="card full-width" id="pdf-compare-card" style="display:none;">
+      <h3>PDF Before / After (page 1) — <span id="pdf-path-badge"></span></h3>
+      <div class="pdf-imgs">
+        <img id="pdf-before">
+        <img id="pdf-after">
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+  });
+});
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderHighlighted(text, findings) {
+  const sorted = [...findings].sort((a, b) => a.start - b.start);
+  let out = "";
+  let cursor = 0;
+  for (const f of sorted) {
+    if (f.start < cursor) continue;
+    out += escapeHtml(text.slice(cursor, f.start));
+    out += `<mark class="mark-${f.category}" title="${f.category} · ${f.stage} · risk:${f.risk}">${escapeHtml(text.slice(f.start, f.end))}</mark>`;
+    cursor = f.end;
+  }
+  out += escapeHtml(text.slice(cursor));
+  return out;
+}
+
+function renderStageTrace(stageTrace) {
+  return stageTrace.map(s => `
+    <div class="stage-row">
+      <span class="stage-name">${s.stage}</span>
+      <span class="stage-count">${s.matches.length} match(es)</span>
+    </div>
+    <div class="match-list">
+      ${s.matches.map(m => `<span class="match-chip">${escapeHtml(m.text || m.category || '')}</span>`).join("")}
+    </div>
+  `).join("");
+}
+
+function renderRisk(risk, docFlag) {
+  let html = `<span class="risk-badge risk-${risk.level}">${risk.level.toUpperCase()}</span>`;
+  html += `<div style="margin-top:8px; font-size:12px; color:#9aa0ab;">Categories: ${risk.categories.join(", ") || "none"}</div>`;
+  if (risk.co_occurrence_flags.length) {
+    html += risk.co_occurrence_flags.map(f => `<div class="co-flag">Co-occurrence: ${escapeHtml(f.reason)}</div>`).join("");
+  }
+  html += `<div class="doc-flag ${docFlag.flagged ? 'on' : 'off'}">
+    Document-level flag: ${docFlag.flagged ? 'YES — ' + (docFlag.categories || []).join(", ") : 'none'}
+    ${docFlag.reason ? '<br>' + escapeHtml(docFlag.reason) : ''}
+  </div>`;
+  return html;
+}
+
+function renderMapping(mapping) {
+  return Object.entries(mapping).map(([ph, val]) =>
+    `<tr><td>${escapeHtml(ph)}</td><td>&rarr;</td><td>${escapeHtml(val)}</td></tr>`
+  ).join("");
+}
+
+function showResults(data, text) {
+  document.getElementById("results").style.display = "block";
+  document.getElementById("stage-trace").innerHTML = renderStageTrace(data.stage_trace);
+  document.getElementById("risk-summary").innerHTML = renderRisk(data.risk, data.document_flag);
+  document.getElementById("highlighted-text").innerHTML = renderHighlighted(text, data.risk.findings);
+  document.getElementById("sanitized-output").textContent = data.sanitized_text;
+  document.getElementById("mapping-table").innerHTML = renderMapping(data.mapping);
+}
+
+async function runText() {
+  const text = document.getElementById("text-input").value;
+  document.getElementById("loading").style.display = "block";
+  document.getElementById("pdf-compare-card").style.display = "none";
+  const fastMode = document.getElementById("fast-mode").checked;
+  const resp = await fetch("/analyze", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({text, fast_mode: fastMode})
+  });
+  const data = await resp.json();
+  document.getElementById("loading").style.display = "none";
+  showResults(data, text);
+}
+
+async function runPdf() {
+  const fileInput = document.getElementById("pdf-input");
+  if (!fileInput.files.length) { alert("choose a PDF first"); return; }
+  const form = new FormData();
+  form.append("file", fileInput.files[0]);
+  form.append("fast_mode", document.getElementById("fast-mode-pdf").checked);
+  document.getElementById("loading").style.display = "block";
+  const resp = await fetch("/analyze-pdf", { method: "POST", body: form });
+  const data = await resp.json();
+  document.getElementById("loading").style.display = "none";
+  showResults(data, data.sanitized_text_source || "");
+  // for PDF path, highlight box uses server sanitized/original mapping context — show sanitized text instead
+  document.getElementById("highlighted-text").innerHTML = "(highlighted view is text-channel only — see before/after PDF render below)";
+  document.getElementById("pdf-compare-card").style.display = "block";
+  const pathLabel = data.path || "unknown";
+  const badge = document.getElementById("pdf-path-badge");
+  badge.textContent = "Path " + pathLabel;
+  badge.style.color = pathLabel.startsWith("B") ? "#e0a458" : "#58e08c";
+  document.getElementById("pdf-before").src = "data:image/png;base64," + data.before_png_b64;
+  document.getElementById("pdf-after").src = "data:image/png;base64," + data.after_png_b64;
+}
+</script>
+
+</body>
+</html>
