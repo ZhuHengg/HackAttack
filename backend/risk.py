@@ -14,6 +14,12 @@ _RANK_LEVEL = {v: k for k, v in _LEVEL_RANK.items()}
 _CO_OCCURRENCE_TRIGGERS = {"ACCOUNT_NUMBER", "TAX_ID", "MONEY", "ADDRESS"}
 _PROXIMITY_CHARS = 200  # same sentence/row heuristic
 
+_AISPM_WEIGHTS = {
+    "PCI_DSS": 50.0,
+    "TAX_ID": 25.0,
+    "FINANCE_CONFIDENTIAL": 38.5,
+}
+
 
 @dataclass
 class Finding:
@@ -32,10 +38,16 @@ class RiskResult:
     categories: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     co_occurrence_flags: list[dict] = field(default_factory=list)
+    final_risk_score: float = 0.0
+    severity_tier: str = "SAFE"
+    automated_action: str = "ALLOWED"
 
 
 def _base_risk_for(category: str, stage: str, confidence: float) -> str:
-    high_risk_categories = {"PASSWORD", "API_KEY", "IBAN", "ACCOUNT_NUMBER", "TAX_ID"}
+    high_risk_categories = {
+        "PASSWORD", "API_KEY", "IBAN", "ACCOUNT_NUMBER", "TAX_ID",
+        "PCI_DSS", "FINANCE_CONFIDENTIAL",
+    }
     if category in high_risk_categories and confidence >= 0.6:
         return "high" if stage in ("regex", "entropy", "llm") else "medium"
     if confidence >= 0.8:
@@ -71,6 +83,20 @@ def _escalate_co_occurrence(findings: list[Finding], person_context: list[Findin
     return flags
 
 
+def calculate_aispm_score(findings: list[Finding]) -> tuple[float, str, str]:
+    """Calculate Finance AISPM score/action from weighted finding taxonomies."""
+    final_risk_score = min(
+        100.0,
+        sum(_AISPM_WEIGHTS.get(f.category, 0.0) for f in findings),
+    )
+
+    if final_risk_score <= 30:
+        return final_risk_score, "SAFE", "ALLOWED"
+    if final_risk_score <= 70:
+        return final_risk_score, "MEDIUM", "SANITIZED"
+    return final_risk_score, "CRITICAL", "BLOCKED"
+
+
 def aggregate(findings: list[Finding], person_context: list[Finding] | None = None) -> RiskResult:
     person_context = person_context or []
     for f in findings:
@@ -85,9 +111,13 @@ def aggregate(findings: list[Finding], person_context: list[Finding] | None = No
         overall = _RANK_LEVEL[overall_rank]
 
     categories = sorted({f.category for f in findings})
+    final_risk_score, severity_tier, automated_action = calculate_aispm_score(findings)
     return RiskResult(
         level=overall,
         categories=categories,
         findings=findings,
         co_occurrence_flags=co_occurrence_flags,
+        final_risk_score=final_risk_score,
+        severity_tier=severity_tier,
+        automated_action=automated_action,
     )

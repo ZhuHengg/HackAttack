@@ -1,0 +1,10 @@
+flask
+python-dotenv
+supabase
+PyMuPDF
+pytesseract
+Pillow
+spacy
+anthropic
+google-genai
+pytest

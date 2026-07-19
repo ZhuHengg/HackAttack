@@ -9,12 +9,17 @@ import tempfile
 
 from flask import Flask, jsonify, render_template, request
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT_DIR = os.path.dirname(BACKEND_DIR)
+sys.path.insert(0, ROOT_DIR)
+sys.path.insert(0, BACKEND_DIR)
 
+from backend.services.aispm_service import get_dashboard_metrics, process_prompt_intercept  # noqa: E402
 from detectors import llm_backend  # noqa: E402
 from pdf_io import page_count, redact_and_reinsert, render_page_png, extract_text  # noqa: E402
 from ocr_io import has_text_layer, sanitize_scanned_pdf  # noqa: E402
 from pipeline import analyze  # noqa: E402
+from risk import calculate_aispm_score  # noqa: E402
 from sanitize import SanitizationSession  # noqa: E402
 
 import fitz  # noqa: E402
@@ -30,6 +35,9 @@ def _trace_to_json(result):
         ],
         "risk": {
             "level": result.risk.level,
+            "final_risk_score": result.risk.final_risk_score,
+            "severity_tier": result.risk.severity_tier,
+            "automated_action": result.risk.automated_action,
             "categories": result.risk.categories,
             "co_occurrence_flags": result.risk.co_occurrence_flags,
             "findings": [
@@ -67,6 +75,47 @@ def analyze_text():
     payload["mapping"] = sanitize_result.mapping
     payload["llm_backend"] = llm_backend.active_backend()
     return jsonify(payload)
+
+
+@app.route("/api/v1/scan-prompt", methods=["POST"])
+def scan_prompt():
+    data = request.get_json(silent=True) or {}
+    employee_id = data.get("employee_id")
+    target_ai_tool = data.get("target_ai_tool")
+    raw_prompt = data.get("raw_prompt")
+
+    missing = [
+        field for field, value in (
+            ("employee_id", employee_id),
+            ("target_ai_tool", target_ai_tool),
+            ("raw_prompt", raw_prompt),
+        )
+        if not value
+    ]
+    if missing:
+        return jsonify({"error": "missing_required_fields", "fields": missing}), 400
+
+    try:
+        payload = process_prompt_intercept(
+            employee_id=employee_id,
+            target_ai_tool=target_ai_tool,
+            raw_text=raw_prompt,
+        )
+    except Exception as exc:
+        return jsonify({
+            "error": "scan_prompt_failed",
+            "message": str(exc),
+            "type": exc.__class__.__name__,
+        }), 500
+    return jsonify(payload)
+
+
+@app.route("/api/v1/dashboard/rankings", methods=["GET"])
+def dashboard_rankings():
+    metrics = get_dashboard_metrics()
+    if "error" in metrics:
+        return jsonify(metrics), 500
+    return jsonify(metrics), 200
 
 
 @app.route("/analyze-pdf", methods=["POST"])
@@ -127,6 +176,9 @@ def analyze_pdf():
         # but aren't flattened here — Path B's per-span trace is less relevant
         # to the demo than the OCR->redact round trip itself; the findings
         # list below still carries each span's originating stage.
+        final_risk_score, severity_tier, automated_action = calculate_aispm_score(
+            ocr_result["all_findings"]
+        )
         payload = {
             "stage_trace": [
                 {"stage": "ocr", "matches": [
@@ -136,6 +188,9 @@ def analyze_pdf():
             ],
             "risk": {
                 "level": _combine_risk_levels(ocr_result["all_findings"]),
+                "final_risk_score": final_risk_score,
+                "severity_tier": severity_tier,
+                "automated_action": automated_action,
                 "categories": sorted({f.category for f in ocr_result["all_findings"]}),
                 "co_occurrence_flags": [],
                 "findings": [

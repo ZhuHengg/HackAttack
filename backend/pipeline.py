@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from detectors import doc_pass, entropy, llm_classifier, ner, regex_rules
 from risk import Finding, RiskResult, aggregate
+from taxonomy import CATEGORIES
 
 
 @dataclass
@@ -88,9 +89,13 @@ def analyze(text: str, run_llm: bool = True, run_doc_pass: bool = True) -> Pipel
             if verdict is None:
                 kept.append(f)  # no LLM verdict available — keep, fail open
                 continue
+            category = verdict.get("category")
+            if category in CATEGORIES:
+                f.category = category
             llm_trace.append({
                 "text": f.text, "confirmed": verdict.get("confirmed", True),
-                "risk": verdict.get("risk", "medium"), "reason": verdict.get("reason", ""),
+                "category": f.category, "risk": verdict.get("risk", "medium"),
+                "reason": verdict.get("reason", ""),
             })
             if verdict.get("confirmed", True):
                 kept.append(f)

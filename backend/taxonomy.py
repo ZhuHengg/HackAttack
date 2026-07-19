@@ -18,6 +18,8 @@ CATEGORIES = [
     "EMAIL",
     "PHONE_NUMBER",
     "ADDRESS",
+    "FINANCE_CONFIDENTIAL",
+    "PCI_DSS",
 ]
 
 # Which pipeline stage is the primary/expected detector for each category.
@@ -37,6 +39,8 @@ PRIMARY_STAGE = {
     "EMAIL": "regex",
     "PHONE_NUMBER": "regex",
     "ADDRESS": "ner",
+    "FINANCE_CONFIDENTIAL": "llm",
+    "PCI_DSS": "regex",
 }
 
 

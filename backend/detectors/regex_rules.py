@@ -6,6 +6,7 @@ phone numbers and email (Intro.md taxonomy additions).
 """
 import re
 from dataclasses import dataclass
+from datetime import date
 
 
 @dataclass
@@ -49,6 +50,26 @@ def _luhn_valid(card: str) -> bool:
     return checksum % 10 == 0
 
 
+def _malaysian_ic_valid(value: str) -> bool:
+    digits = re.sub(r"\D", "", value)
+    if len(digits) != 12:
+        return False
+
+    yy = int(digits[0:2])
+    mm = int(digits[2:4])
+    dd = int(digits[4:6])
+    place_code = int(digits[6:8])
+    current_yy = date.today().year % 100
+    century = 2000 if yy <= current_yy else 1900
+    try:
+        date(century + yy, mm, dd)
+    except ValueError:
+        return False
+
+    valid_place_code = 1 <= place_code <= 16 or 21 <= place_code <= 59 or place_code == 82
+    return valid_place_code
+
+
 _PATTERNS = [
     # key=value style credentials — password/api_key/token/secret
     (re.compile(r"\b(?:db_)?(?:password|passwd|pwd)\s*=\s*\S+", re.I), "PASSWORD"),
@@ -58,11 +79,15 @@ _PATTERNS = [
     # Routing / account numbers (labelled)
     (re.compile(r"\b(?:routing|aba|swift|bic)\s*(?:\(ABA\))?\s*[:#]?\s*(\d{6,11}|[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)", re.I), "ACCOUNT_NUMBER"),
     (re.compile(r"\b(?:account|acct)\s*(?:no\.?|number|#)\s*[:#]?\s*\d{6,17}\b", re.I), "ACCOUNT_NUMBER"),
-    # Credit card — 13-19 digits, spaced or dashed
-    (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "ACCOUNT_NUMBER"),
-    # Tax ID / VAT / EIN / SSN-shaped
+    # Credit card — 13-19 digits, spaced or dashed, validated with Luhn.
+    (re.compile(r"\b\d(?:[ -]?\d){12,18}\b"), "PCI_DSS"),
+    # Legacy account-number fallback for card-shaped strings; PCI_DSS wins
+    # overlap dedupe when Luhn validation succeeds.
+    (re.compile(r"\b\d(?:[ -]?\d){12,18}\b"), "ACCOUNT_NUMBER"),
+    # Tax ID / VAT / EIN / SSN-shaped / Malaysian IC.
     (re.compile(r"\b(?:tax\s*id|vat\s*(?:no\.?|number)?|ein|ssn)\s*[:#]?\s*[A-Z0-9-]{6,15}\b", re.I), "TAX_ID"),
     (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "TAX_ID"),
+    (re.compile(r"\b\d{6}-?\d{2}-?\d{4}\b"), "TAX_ID"),
     # Email
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "EMAIL"),
     # IPv4
@@ -82,10 +107,14 @@ def detect(text: str) -> list[Match]:
             value = m.group(0)
             if category == "IBAN" and not _iban_checksum_valid(value):
                 continue
-            if category == "ACCOUNT_NUMBER" and re.fullmatch(r"(?:\d[ -]?){13,19}", value):
+            if category in ("ACCOUNT_NUMBER", "PCI_DSS") and re.fullmatch(r"\d(?:[ -]?\d){12,18}", value):
                 if not _luhn_valid(value):
                     continue
-            matches.append(Match(text=value, start=m.start(), end=m.end(), category=category))
+            if category == "TAX_ID" and re.fullmatch(r"\d{6}-?\d{2}-?\d{4}", value):
+                if not _malaysian_ic_valid(value):
+                    continue
+            confidence = 0.99 if category in ("PCI_DSS", "TAX_ID") else 0.95
+            matches.append(Match(text=value, start=m.start(), end=m.end(), category=category, confidence=confidence))
     return _dedupe_overlaps(matches)
 
 

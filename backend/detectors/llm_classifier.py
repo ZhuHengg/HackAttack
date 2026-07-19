@@ -26,6 +26,8 @@ Judge sensitivity using this full category list, not just the obvious ones:
 - Material non-public information (unreleased earnings, M&A targets, pending \
 layoffs, pre-announcement pricing)
 - Contract/deal terms (pricing, discount rates, exclusivity clauses)
+- FINANCE_CONFIDENTIAL: business confidential pricing, margins, volume discounts, \
+non-public customer rates, or negotiated commercial terms
 - Internal financial model assumptions (forecasts, budget variance, margins)
 - Privileged legal/audit communication
 - Board-level strategy or non-public KPIs
@@ -34,10 +36,12 @@ layoffs, pre-announcement pricing)
 - Tax structuring rationale (not just the ID, the strategic reasoning)
 - Draft regulatory filings
 
-For each candidate span, output whether it's a true positive, and if so its risk \
-contribution (low/medium/high) and a one-phrase reason. Reject spans that are clearly \
-not sensitive (e.g. a public company name mentioned generically, a placeholder example \
-value). Respond ONLY with JSON: {"spans": [{"text": "...", "confirmed": true/false, \
+For each candidate span, output whether it's a true positive, the best matching taxonomy \
+category when one applies, its risk contribution (low/medium/high), and a one-phrase \
+reason. Use FINANCE_CONFIDENTIAL for business-confidential pricing, margins, or \
+volume-discount terms. Reject spans that are clearly not sensitive (e.g. a public \
+company name mentioned generically, a placeholder example value). Respond ONLY with \
+JSON: {"spans": [{"text": "...", "confirmed": true/false, "category": "...", \
 "risk": "low|medium|high", "reason": "..."}]}"""
 
 
