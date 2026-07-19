@@ -1,8 +1,14 @@
 """Service layer for Finance AISPM prompt interception and dashboard metrics."""
+import base64
+import binascii
 from collections import Counter, defaultdict
 from uuid import uuid4
 
+import fitz
+
 from backend.db import get_supabase_client
+from ocr_io import has_text_layer, ocr_words, render_page_image, words_to_text
+from pdf_io import extract_text
 from pipeline import analyze
 from sanitize import SanitizationSession
 
@@ -26,6 +32,69 @@ def _db_error(exc: Exception) -> dict:
 
 def _prompt_preview(raw_text: str, max_chars: int = 300) -> str:
     return " ".join(raw_text.split())[:max_chars]
+
+
+def _consequences_for(severity_tier: str) -> str | None:
+    if severity_tier == "MEDIUM":
+        return "Sensitive data was detected and automatically redacted before sending."
+    if severity_tier == "CRITICAL":
+        return (
+            "Sending this data violates corporate policies (e.g., PCI-DSS/Confidentiality) "
+            "and could result in severe penalties or data breaches."
+        )
+    return None
+
+
+def _extract_pdf_text(file_bytes: bytes) -> str:
+    doc = fitz.open(stream=file_bytes, filetype="pdf")
+    try:
+        if has_text_layer(doc):
+            text, _ = extract_text(doc)
+            return text
+
+        text_parts = []
+        for page in doc:
+            image = render_page_image(page)
+            words = ocr_words(image)
+            text, _ = words_to_text(words)
+            text_parts.append(text)
+        return "\n".join(text_parts)
+    finally:
+        doc.close()
+
+
+def _extract_attachment_text(file_payload: dict) -> tuple[str | None, dict | None]:
+    file_name = file_payload.get("name") or "attachment"
+    encoded = file_payload.get("base64") or ""
+    if "," in encoded and encoded.split(",", 1)[0].lower().endswith(";base64"):
+        encoded = encoded.split(",", 1)[1]
+    try:
+        file_bytes = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        return None, {"file": file_name, "error": f"invalid_base64: {exc}"}
+
+    try:
+        if file_name.lower().endswith(".pdf") or file_bytes.startswith(b"%PDF"):
+            return _extract_pdf_text(file_bytes), None
+        return file_bytes.decode("utf-8"), None
+    except Exception as exc:
+        return None, {"file": file_name, "error": f"unreadable_attachment: {exc}"}
+
+
+def _combined_prompt_with_attachments(raw_text: str, files: list[dict] | None) -> tuple[str, list[dict]]:
+    combined_parts = [raw_text]
+    attachment_errors = []
+    for file_payload in files or []:
+        if not isinstance(file_payload, dict):
+            attachment_errors.append({"file": "unknown", "error": "invalid_file_payload"})
+            continue
+        extracted_text, error = _extract_attachment_text(file_payload)
+        if error:
+            attachment_errors.append(error)
+            continue
+        file_name = file_payload.get("name") or "attachment"
+        combined_parts.append(f"--- Attachment: {file_name} ---\n{extracted_text}")
+    return "\n\n".join(combined_parts), attachment_errors
 
 
 def _fetch_or_create_profile(client, employee_id: str) -> tuple[dict, list[dict]]:
@@ -60,7 +129,8 @@ def _risk_assessment_payload(risk) -> dict:
         "level": risk.level,
         "final_risk_score": risk.final_risk_score,
         "severity_tier": risk.severity_tier,
-        "automated_action": risk.automated_action,
+        "decision": risk.automated_action,
+        "consequences": _consequences_for(risk.severity_tier),
         "categories": risk.categories,
         "total_entities_found": len(risk.findings),
         "co_occurrence_flags": risk.co_occurrence_flags,
@@ -95,7 +165,23 @@ def _build_policy_violations(findings, real_to_placeholder: dict[str, str]) -> l
     return violations
 
 
-def process_prompt_intercept(employee_id: str, target_ai_tool: str, raw_text: str) -> dict:
+def _extension_policy_violations(violations: list[dict]) -> list[dict]:
+    return [
+        {
+            "category": violation["policy_category"],
+            "trigger_content": violation["violation_type"],
+            "matched_text": violation["redacted_match"],
+        }
+        for violation in violations
+    ]
+
+
+def process_prompt_intercept(
+    employee_id: str,
+    target_ai_tool: str,
+    raw_text: str,
+    files: list[dict] | None = None,
+) -> dict:
     """Analyze an intercepted prompt, persist telemetry, and return extension payload."""
     scan_id = str(uuid4())
     db_errors = []
@@ -109,9 +195,10 @@ def process_prompt_intercept(employee_id: str, target_ai_tool: str, raw_text: st
     except Exception as exc:
         db_errors.append({"operation": "initialize_supabase", **_db_error(exc)})
 
-    result = analyze(raw_text)
+    combined_text, attachment_errors = _combined_prompt_with_attachments(raw_text, files)
+    result = analyze(combined_text)
     session = SanitizationSession()
-    sanitized = session.sanitize(raw_text, result.risk.findings)
+    sanitized = session.sanitize(combined_text, result.risk.findings)
     real_to_placeholder = {real: placeholder for placeholder, real in sanitized.mapping.items()}
     policy_violations = _build_policy_violations(result.risk.findings, real_to_placeholder)
 
@@ -125,7 +212,7 @@ def process_prompt_intercept(employee_id: str, target_ai_tool: str, raw_text: st
                 "final_risk_score": result.risk.final_risk_score,
                 "severity_tier": result.risk.severity_tier,
                 "automated_action": result.risk.automated_action,
-                "raw_prompt_preview": _prompt_preview(raw_text),
+                "raw_prompt_preview": _prompt_preview(combined_text),
                 "total_entities_found": len(result.risk.findings),
             }).execute()
             scan_log_inserted = True
@@ -148,20 +235,16 @@ def process_prompt_intercept(employee_id: str, target_ai_tool: str, raw_text: st
                 "type": "SkippedOperation",
             })
 
+    for error in attachment_errors:
+        print(f"Attachment Extraction Error: {error}")
+    for error in db_errors:
+        print(f"AISPM Persistence Error: {error}")
+
     return {
         "scan_id": scan_id,
-        "employee_profile": {
-            "employee_id": employee_id,
-            "department": profile.get("department", "Finance"),
-            "role_level": profile.get("role_level", "unknown"),
-            "clearance_tier": profile.get("clearance_tier", "standard"),
-            "historical_risk_avg": profile.get("historical_risk_avg", 0),
-        },
-        "target_ai_tool": target_ai_tool,
         "risk_assessment": _risk_assessment_payload(result.risk),
-        "policy_violations": policy_violations,
+        "policy_violations": _extension_policy_violations(policy_violations),
         "sanitized_prompt": sanitized.sanitized_text,
-        "db_errors": db_errors,
     }
 
 

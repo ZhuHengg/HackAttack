@@ -83,6 +83,7 @@ def scan_prompt():
     employee_id = data.get("employee_id")
     target_ai_tool = data.get("target_ai_tool")
     raw_prompt = data.get("raw_prompt")
+    files = data.get("files") or []
 
     missing = [
         field for field, value in (
@@ -94,12 +95,15 @@ def scan_prompt():
     ]
     if missing:
         return jsonify({"error": "missing_required_fields", "fields": missing}), 400
+    if not isinstance(files, list):
+        return jsonify({"error": "invalid_files_payload", "message": "files must be an array"}), 400
 
     try:
         payload = process_prompt_intercept(
             employee_id=employee_id,
             target_ai_tool=target_ai_tool,
             raw_text=raw_prompt,
+            files=files,
         )
     except Exception as exc:
         return jsonify({
