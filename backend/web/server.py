@@ -83,6 +83,7 @@ def scan_prompt():
     employee_id = data.get("employee_id")
     target_ai_tool = data.get("target_ai_tool")
     raw_prompt = data.get("raw_prompt")
+    department = data.get("department") or "Finance"
     files = data.get("files") or []
 
     missing = [
@@ -103,6 +104,7 @@ def scan_prompt():
             employee_id=employee_id,
             target_ai_tool=target_ai_tool,
             raw_text=raw_prompt,
+            department=department,
             files=files,
         )
     except Exception as exc:

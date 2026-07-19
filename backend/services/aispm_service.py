@@ -12,17 +12,15 @@ from pdf_io import extract_text
 from pipeline import analyze
 from sanitize import SanitizationSession
 
-_DEFAULT_PROFILE = {
-    "department": "Finance",
-    "role_level": "unknown",
-    "clearance_tier": "standard",
-    "historical_risk_avg": 0,
-}
-
 _VIOLATION_WEIGHTS = {
     "PCI_DSS": 50.0,
     "TAX_ID": 25.0,
     "FINANCE_CONFIDENTIAL": 38.5,
+    "UNAPPROVED_TOOL": 100.0,
+}
+
+APPROVED_TOOLS = {
+    "Finance": ["chatgpt-enterprise", "claude-pro"],
 }
 
 
@@ -35,14 +33,34 @@ def _prompt_preview(raw_text: str, max_chars: int = 300) -> str:
 
 
 def _consequences_for(severity_tier: str) -> str | None:
-    if severity_tier == "MEDIUM":
+    normalized = _normalize_severity_tier(severity_tier)
+    if normalized == "MEDIUM":
         return "Sensitive data was detected and automatically redacted before sending."
-    if severity_tier == "CRITICAL":
+    if normalized == "CRITICAL":
         return (
             "Sending this data violates corporate policies (e.g., PCI-DSS/Confidentiality) "
             "and could result in severe penalties or data breaches."
         )
     return None
+
+
+def _normalize_severity_tier(severity_tier: str) -> str:
+    normalized = severity_tier.upper()
+    if normalized in ("SAFE", "MEDIUM", "CRITICAL"):
+        return normalized
+    if normalized.startswith("SAFE"):
+        return "SAFE"
+    if normalized.startswith("MEDIUM"):
+        return "MEDIUM"
+    return "CRITICAL"
+
+
+def _severity_label(final_risk_score: float) -> str:
+    if final_risk_score <= 30:
+        return "Safe (Low Risk)"
+    if final_risk_score <= 70:
+        return "Medium (Medium Risk)"
+    return "High/Critical (High Risk)"
 
 
 def _extract_pdf_text(file_bytes: bytes) -> str:
@@ -97,38 +115,29 @@ def _combined_prompt_with_attachments(raw_text: str, files: list[dict] | None) -
     return "\n\n".join(combined_parts), attachment_errors
 
 
-def _fetch_or_create_profile(client, employee_id: str) -> tuple[dict, list[dict]]:
-    errors = []
-    try:
-        response = (
-            client.table("business_profiles")
-            .select("*")
-            .eq("employee_id", employee_id)
-            .limit(1)
-            .execute()
-        )
-        rows = response.data or []
-        if rows:
-            return rows[0], errors
-    except Exception as exc:
-        errors.append({"operation": "fetch_business_profile", **_db_error(exc)})
-
-    profile = {"employee_id": employee_id, **_DEFAULT_PROFILE}
+def _upsert_profile(client, employee_id: str, department: str) -> list[dict]:
     try:
         client.table("business_profiles").upsert(
-            profile,
+            {
+                "employee_id": employee_id,
+                "department": department,
+                "role_level": "unknown",
+                "clearance_tier": "standard",
+                "historical_risk_avg": 0,
+            },
             on_conflict="employee_id",
         ).execute()
+        return []
     except Exception as exc:
-        errors.append({"operation": "upsert_default_business_profile", **_db_error(exc)})
-    return profile, errors
+        return [{"operation": "upsert_business_profile", **_db_error(exc)}]
 
 
 def _risk_assessment_payload(risk) -> dict:
     return {
         "level": risk.level,
         "final_risk_score": risk.final_risk_score,
-        "severity_tier": risk.severity_tier,
+        "risk_score": risk.final_risk_score,
+        "severity_tier": _severity_label(risk.final_risk_score),
         "decision": risk.automated_action,
         "consequences": _consequences_for(risk.severity_tier),
         "categories": risk.categories,
@@ -138,6 +147,8 @@ def _risk_assessment_payload(risk) -> dict:
 
 
 def _violation_type_for(category: str) -> str:
+    if category == "UNAPPROVED_TOOL":
+        return "UNAPPROVED_TOOL"
     if category == "PCI_DSS":
         return "CREDIT_CARD"
     if category == "TAX_ID":
@@ -176,24 +187,139 @@ def _extension_policy_violations(violations: list[dict]) -> list[dict]:
     ]
 
 
+def _is_tool_approved(department: str, target_ai_tool: str) -> bool:
+    department_key = next(
+        (key for key in APPROVED_TOOLS if key.lower() == department.lower()),
+        department,
+    )
+    allowed_tools = APPROVED_TOOLS.get(department_key, [])
+    return target_ai_tool in allowed_tools
+
+
+def _fast_fail_risk_assessment() -> dict:
+    return {
+        "level": "high",
+        "final_risk_score": 100,
+        "risk_score": 100,
+        "severity_tier": "High/Critical (High Risk)",
+        "decision": "BLOCKED",
+        "consequences": "This AI tool is not authorized for your department.",
+        "categories": ["UNAPPROVED_TOOL"],
+        "total_entities_found": 1,
+        "co_occurrence_flags": [],
+    }
+
+
+def _log_scan_and_violations(
+    client,
+    scan_id: str,
+    employee_id: str,
+    target_ai_tool: str,
+    final_risk_score: float,
+    severity_tier: str,
+    automated_action: str,
+    raw_prompt_preview: str,
+    total_entities_found: int,
+    policy_violations: list[dict],
+) -> list[dict]:
+    db_errors = []
+    scan_log_inserted = False
+    try:
+        client.table("ai_scan_logs").insert({
+            "scan_id": scan_id,
+            "employee_id": employee_id,
+            "target_ai_tool": target_ai_tool,
+            "final_risk_score": final_risk_score,
+            "severity_tier": severity_tier,
+            "automated_action": automated_action,
+            "raw_prompt_preview": raw_prompt_preview,
+            "total_entities_found": total_entities_found,
+        }).execute()
+        scan_log_inserted = True
+    except Exception as exc:
+        db_errors.append({"operation": "insert_ai_scan_log", **_db_error(exc)})
+
+    violation_rows = [
+        {"scan_id": scan_id, **violation}
+        for violation in policy_violations
+    ]
+    if violation_rows and scan_log_inserted:
+        try:
+            client.table("policy_violations").insert(violation_rows).execute()
+        except Exception as exc:
+            db_errors.append({"operation": "insert_policy_violations", **_db_error(exc)})
+    elif violation_rows:
+        db_errors.append({
+            "operation": "insert_policy_violations",
+            "message": "skipped because ai_scan_logs insert did not complete",
+            "type": "SkippedOperation",
+        })
+    return db_errors
+
+
+def _unapproved_tool_payload(
+    scan_id: str,
+    target_ai_tool: str,
+    sanitized_prompt: str,
+) -> dict:
+    violation = {
+        "policy_category": "UNAPPROVED_TOOL",
+        "violation_type": "Unapproved Tool",
+        "engine_source": "authorization",
+        "redacted_match": target_ai_tool,
+        "weight": _VIOLATION_WEIGHTS["UNAPPROVED_TOOL"],
+    }
+    return {
+        "scan_id": scan_id,
+        "risk_assessment": _fast_fail_risk_assessment(),
+        "policy_violations": _extension_policy_violations([violation]),
+        "sanitized_prompt": sanitized_prompt,
+    }
+
+
 def process_prompt_intercept(
     employee_id: str,
     target_ai_tool: str,
     raw_text: str,
+    department: str = "Finance",
     files: list[dict] | None = None,
 ) -> dict:
     """Analyze an intercepted prompt, persist telemetry, and return extension payload."""
     scan_id = str(uuid4())
     db_errors = []
     client = None
-    profile = {"employee_id": employee_id, **_DEFAULT_PROFILE}
+    department = department or "Finance"
 
     try:
         client = get_supabase_client()
-        profile, profile_errors = _fetch_or_create_profile(client, employee_id)
-        db_errors.extend(profile_errors)
+        db_errors.extend(_upsert_profile(client, employee_id, department))
     except Exception as exc:
         db_errors.append({"operation": "initialize_supabase", **_db_error(exc)})
+
+    if not _is_tool_approved(department, target_ai_tool):
+        policy_violations = [{
+            "policy_category": "UNAPPROVED_TOOL",
+            "violation_type": "Unapproved Tool",
+            "engine_source": "authorization",
+            "redacted_match": target_ai_tool,
+            "weight": _VIOLATION_WEIGHTS["UNAPPROVED_TOOL"],
+        }]
+        if client is not None:
+            db_errors.extend(_log_scan_and_violations(
+                client=client,
+                scan_id=scan_id,
+                employee_id=employee_id,
+                target_ai_tool=target_ai_tool,
+                final_risk_score=100,
+                severity_tier="CRITICAL",
+                automated_action="BLOCKED",
+                raw_prompt_preview=_prompt_preview(raw_text),
+                total_entities_found=1,
+                policy_violations=policy_violations,
+            ))
+        for error in db_errors:
+            print(f"AISPM Persistence Error: {error}")
+        return _unapproved_tool_payload(scan_id, target_ai_tool, raw_text)
 
     combined_text, attachment_errors = _combined_prompt_with_attachments(raw_text, files)
     result = analyze(combined_text)
@@ -203,37 +329,18 @@ def process_prompt_intercept(
     policy_violations = _build_policy_violations(result.risk.findings, real_to_placeholder)
 
     if client is not None:
-        scan_log_inserted = False
-        try:
-            client.table("ai_scan_logs").insert({
-                "scan_id": scan_id,
-                "employee_id": employee_id,
-                "target_ai_tool": target_ai_tool,
-                "final_risk_score": result.risk.final_risk_score,
-                "severity_tier": result.risk.severity_tier,
-                "automated_action": result.risk.automated_action,
-                "raw_prompt_preview": _prompt_preview(combined_text),
-                "total_entities_found": len(result.risk.findings),
-            }).execute()
-            scan_log_inserted = True
-        except Exception as exc:
-            db_errors.append({"operation": "insert_ai_scan_log", **_db_error(exc)})
-
-        violation_rows = [
-            {"scan_id": scan_id, **violation}
-            for violation in policy_violations
-        ]
-        if violation_rows and scan_log_inserted:
-            try:
-                client.table("policy_violations").insert(violation_rows).execute()
-            except Exception as exc:
-                db_errors.append({"operation": "insert_policy_violations", **_db_error(exc)})
-        elif violation_rows:
-            db_errors.append({
-                "operation": "insert_policy_violations",
-                "message": "skipped because ai_scan_logs insert did not complete",
-                "type": "SkippedOperation",
-            })
+        db_errors.extend(_log_scan_and_violations(
+            client=client,
+            scan_id=scan_id,
+            employee_id=employee_id,
+            target_ai_tool=target_ai_tool,
+            final_risk_score=result.risk.final_risk_score,
+            severity_tier=result.risk.severity_tier,
+            automated_action=result.risk.automated_action,
+            raw_prompt_preview=_prompt_preview(combined_text),
+            total_entities_found=len(result.risk.findings),
+            policy_violations=policy_violations,
+        ))
 
     for error in attachment_errors:
         print(f"Attachment Extraction Error: {error}")
