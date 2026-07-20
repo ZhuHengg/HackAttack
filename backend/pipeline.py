@@ -5,8 +5,8 @@ be traceable in the output... demoable step-by-step, not a black box."
 from dataclasses import dataclass, field
 
 from detectors import doc_pass, entropy, llm_classifier, ner, regex_rules
+from policy_engine import evaluate_risk
 from risk import Finding, RiskResult, aggregate
-from taxonomy import CATEGORIES
 
 
 @dataclass
@@ -49,7 +49,12 @@ def _merge_stage_matches(regex_matches, ner_matches, entropy_matches) -> list[Fi
     return findings
 
 
-def analyze(text: str, run_llm: bool = True, run_doc_pass: bool = True) -> PipelineResult:
+def analyze(
+    text: str,
+    department: str = "Finance",
+    run_llm: bool = True,
+    run_doc_pass: bool = True,
+) -> PipelineResult:
     stage_trace: list[StageTrace] = []
 
     ner_matches, ner_context = ner.detect(text)
@@ -79,34 +84,24 @@ def analyze(text: str, run_llm: bool = True, run_doc_pass: bool = True) -> Pipel
     findings = _merge_stage_matches(regex_matches, ner_matches, entropy_matches)
 
     llm_trace = []
-    if run_llm and findings:
-        span_texts = [f.text for f in findings]
-        llm_results = llm_classifier.classify_spans(text, span_texts)
-        by_text = {r["text"]: r for r in llm_results if "text" in r}
-        kept: list[Finding] = []
-        for f in findings:
-            verdict = by_text.get(f.text)
-            if verdict is None:
-                kept.append(f)  # no LLM verdict available — keep, fail open
-                continue
-            category = verdict.get("category")
-            if category in CATEGORIES:
-                f.category = category
-            llm_trace.append({
-                "text": f.text, "confirmed": verdict.get("confirmed", True),
-                "category": f.category, "risk": verdict.get("risk", "medium"),
-                "reason": verdict.get("reason", ""),
-            })
-            if verdict.get("confirmed", True):
-                kept.append(f)
-        findings = kept
+    llm_results = []
+    if run_llm:
+        llm_results = llm_classifier.classify_spans(text)
+        llm_trace.append({"categories": llm_results})
     stage_trace.append(StageTrace("llm_classifier", llm_trace))
+
+    concepts = []
+    for concept in [*(f.category for f in findings), *llm_results]:
+        if concept not in concepts:
+            concepts.append(concept)
+
+    policy_result = evaluate_risk(department, concepts)
 
     person_context = [
         Finding(m.text, m.start, m.end, m.category, m.stage, m.confidence)
         for m in ner_context
     ]
-    risk_result = aggregate(findings, person_context=person_context)
+    risk_result = aggregate(findings, policy_result=policy_result, person_context=person_context)
 
     document_flag = {"flagged": False, "categories": [], "confidence": "low", "reason": "skipped"}
     if run_doc_pass:

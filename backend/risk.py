@@ -1,10 +1,8 @@
-"""Risk aggregation — combines all stage signals into Low/Medium/High + category tags.
+"""Risk aggregation for the deterministic policy engine.
 
-Includes co-occurrence escalation (hardening item 2, PDF-Workflow.md): a
-PERSON_NAME co-occurring with 2+ of {ACCOUNT_NUMBER, TAX_ID, salary-shaped
-MONEY, ADDRESS} in the same sentence/row escalates to High regardless of
-individual span scores — payroll leak risk is the combination, not any
-single field.
+The policy engine now provides the final score and matched violations. This
+module keeps the finding-level context, co-occurrence escalation, and the
+severity/action mapping derived from that score.
 """
 from dataclasses import dataclass, field
 
@@ -14,11 +12,13 @@ _RANK_LEVEL = {v: k for k, v in _LEVEL_RANK.items()}
 _CO_OCCURRENCE_TRIGGERS = {"ACCOUNT_NUMBER", "TAX_ID", "MONEY", "ADDRESS"}
 _PROXIMITY_CHARS = 200  # same sentence/row heuristic
 
-_AISPM_WEIGHTS = {
-    "PCI_DSS": 50.0,
-    "TAX_ID": 25.0,
-    "FINANCE_CONFIDENTIAL": 38.5,
-}
+
+def _score_to_severity_action(final_score: float) -> tuple[str, str]:
+    if final_score <= 30:
+        return "SAFE", "ALLOWED"
+    if final_score <= 70:
+        return "MEDIUM", "SANITIZED"
+    return "CRITICAL", "BLOCKED"
 
 
 @dataclass
@@ -41,6 +41,7 @@ class RiskResult:
     final_risk_score: float = 0.0
     severity_tier: str = "SAFE"
     automated_action: str = "ALLOWED"
+    violations: list[dict] = field(default_factory=list)
 
 
 def _base_risk_for(category: str, stage: str, confidence: float) -> str:
@@ -83,35 +84,35 @@ def _escalate_co_occurrence(findings: list[Finding], person_context: list[Findin
     return flags
 
 
-def calculate_aispm_score(findings: list[Finding]) -> tuple[float, str, str]:
-    """Calculate Finance AISPM score/action from weighted finding taxonomies."""
-    final_risk_score = min(
-        100.0,
-        sum(_AISPM_WEIGHTS.get(f.category, 0.0) for f in findings),
-    )
-
-    if final_risk_score <= 30:
-        return final_risk_score, "SAFE", "ALLOWED"
-    if final_risk_score <= 70:
-        return final_risk_score, "MEDIUM", "SANITIZED"
-    return final_risk_score, "CRITICAL", "BLOCKED"
-
-
-def aggregate(findings: list[Finding], person_context: list[Finding] | None = None) -> RiskResult:
+def aggregate(
+    findings: list[Finding],
+    policy_result: dict | None = None,
+    person_context: list[Finding] | None = None,
+) -> RiskResult:
     person_context = person_context or []
     for f in findings:
         f.risk = _base_risk_for(f.category, f.stage, f.confidence)
 
     co_occurrence_flags = _escalate_co_occurrence(findings, person_context)
 
-    if not findings:
-        overall = "low"
-    else:
-        overall_rank = max(_LEVEL_RANK[f.risk] for f in findings)
-        overall = _RANK_LEVEL[overall_rank]
+    policy_result = policy_result or {}
+    final_risk_score = float(policy_result.get("final_score", 0.0) or 0.0)
+    severity_tier, automated_action = _score_to_severity_action(final_risk_score)
 
-    categories = sorted({f.category for f in findings})
-    final_risk_score, severity_tier, automated_action = calculate_aispm_score(findings)
+    if final_risk_score <= 30:
+        overall = "low"
+    elif final_risk_score <= 70:
+        overall = "medium"
+    else:
+        overall = "high"
+
+    violations = policy_result.get("violations", [])
+    categories = sorted({
+        violation.get("concept")
+        for violation in violations
+        if isinstance(violation, dict) and violation.get("concept")
+    }) or sorted({f.category for f in findings})
+
     return RiskResult(
         level=overall,
         categories=categories,
@@ -120,4 +121,5 @@ def aggregate(findings: list[Finding], person_context: list[Finding] | None = No
         final_risk_score=final_risk_score,
         severity_tier=severity_tier,
         automated_action=automated_action,
+        violations=violations,
     )

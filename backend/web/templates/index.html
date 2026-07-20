@@ -2,241 +2,574 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>AISPM Outbound Guard — Detection Engine Demo</title>
-<style>
-  * { box-sizing: border-box; }
-  body { font-family: -apple-system, Segoe UI, sans-serif; margin: 0; padding: 24px; background: #0f1117; color: #e6e6e6; }
-  h1 { font-size: 20px; margin-bottom: 4px; }
-  .sub { color: #9aa0ab; font-size: 13px; margin-bottom: 20px; }
-  .backend-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; margin-left: 8px; }
-  .backend-claude { background: #3d2f1f; color: #e0a458; }
-  .backend-ollama { background: #1f3d2a; color: #58e08c; }
-  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
-  .tab-btn { padding: 6px 14px; border-radius: 6px; border: 1px solid #333; background: #1a1d27; color: #ccc; cursor: pointer; font-size: 13px; }
-  .tab-btn.active { background: #2a4d8f; border-color: #2a4d8f; color: #fff; }
-  .panel { display: none; }
-  .panel.active { display: block; }
-  textarea { width: 100%; height: 140px; background: #1a1d27; color: #e6e6e6; border: 1px solid #333; border-radius: 6px; padding: 10px; font-family: monospace; font-size: 13px; }
-  input[type=file] { color: #ccc; }
-  button.run { margin-top: 10px; padding: 8px 20px; background: #2a4d8f; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; }
-  button.run:hover { background: #35609f; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
-  .card { background: #161923; border: 1px solid #262a36; border-radius: 8px; padding: 14px; }
-  .card h3 { margin: 0 0 10px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #9aa0ab; }
-  .stage-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #232733; font-size: 12px; }
-  .stage-row:last-child { border-bottom: none; }
-  .stage-name { color: #7ea8ff; font-weight: 600; }
-  .stage-count { color: #9aa0ab; }
-  .match-list { margin-top: 4px; }
-  .match-chip { display: inline-block; background: #232733; border-radius: 4px; padding: 2px 6px; margin: 2px; font-size: 11px; font-family: monospace; }
-  .risk-badge { display: inline-block; padding: 3px 12px; border-radius: 12px; font-weight: 700; font-size: 13px; }
-  .risk-low { background: #1f3d2a; color: #58e08c; }
-  .risk-medium { background: #3d3a1f; color: #e0d158; }
-  .risk-high { background: #3d1f1f; color: #e05858; }
-  .highlighted { line-height: 1.9; font-family: monospace; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
-  mark { border-radius: 3px; padding: 1px 3px; }
-  .mark-PERSON_NAME { background: #4a3d8f55; color: #b9a8ff; }
-  .mark-ORG_NAME { background: #8f4a7f55; color: #ffa8e8; }
-  .mark-ADDRESS { background: #4a7f8f55; color: #a8e8ff; }
-  .mark-EMAIL { background: #4a8f5f55; color: #a8ffbe; }
-  .mark-PHONE_NUMBER { background: #8f7a4a55; color: #ffe0a8; }
-  .mark-ACCOUNT_NUMBER { background: #8f4a4a55; color: #ffa8a8; }
-  .mark-IBAN { background: #8f4a4a55; color: #ffa8a8; }
-  .mark-TAX_ID { background: #8f4a4a55; color: #ffa8a8; }
-  .mark-PASSWORD { background: #d13a3a; color: #fff; }
-  .mark-API_KEY { background: #d13a3a; color: #fff; }
-  .mark-IP_ADDRESS { background: #6a4a8f55; color: #d0a8ff; }
-  pre.sanitized { white-space: pre-wrap; font-size: 13px; background: #10121a; padding: 10px; border-radius: 6px; }
-  table.mapping { width: 100%; font-size: 12px; border-collapse: collapse; }
-  table.mapping td { padding: 4px 6px; border-bottom: 1px solid #232733; }
-  .doc-flag { padding: 10px; border-radius: 6px; margin-top: 10px; font-size: 12px; }
-  .doc-flag.on { background: #3d1f1f; color: #ffb0b0; }
-  .doc-flag.off { background: #1a1d27; color: #6a707c; }
-  .co-flag { background: #3d2f1f; color: #ffd39c; padding: 8px; border-radius: 6px; font-size: 12px; margin-top: 6px; }
-  .pdf-imgs { display: flex; gap: 12px; }
-  .pdf-imgs img { max-width: 48%; border: 1px solid #333; border-radius: 4px; }
-  .mapping-warning { font-size: 11px; color: #e0a458; margin-top: 6px; }
-  .full-width { grid-column: 1 / -1; }
-  .loading { color: #7ea8ff; font-size: 12px; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AISPM Outbound Guard — Enterprise Security Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body>
-
-<h1>AISPM Outbound Guard — Detection Engine
-  <span class="backend-badge {{ 'backend-claude' if backend == 'claude' else 'backend-ollama' }}">
-    LLM: {{ backend }}
-  </span>
-</h1>
-<div class="sub">NER &rarr; Regex &rarr; Entropy &rarr; LLM Classifier, plus document-level MNPI pass and co-occurrence risk escalation.</div>
-
-<div class="tabs">
-  <div class="tab-btn active" data-tab="text">Text Input</div>
-  <div class="tab-btn" data-tab="pdf">PDF Upload</div>
-</div>
-
-<div class="panel active" id="panel-text">
-  <textarea id="text-input" placeholder="Paste text, e.g.&#10;Here's our production database password.&#10;db_password=abc123">Here's our production database password.
-db_password=abc123</textarea>
-  <br>
-  <label style="font-size:12px; color:#9aa0ab;">
-    <input type="checkbox" id="fast-mode"> Fast mode (skip LLM classifier + document pass — deterministic stages only, instant on local Ollama)
-  </label>
-  <br>
-  <button class="run" onclick="runText()">Analyze</button>
-</div>
-
-<div class="panel" id="panel-pdf">
-  <input type="file" id="pdf-input" accept="application/pdf">
-  <br>
-  <label style="font-size:12px; color:#9aa0ab;">
-    <input type="checkbox" id="fast-mode-pdf"> Fast mode (skip LLM classifier + document pass)
-  </label>
-  <div style="font-size:11px; color:#6a707c; margin-top:6px;">
-    Auto-routes: text-layer PDFs use Path A (in-place redaction, font-matched). Scanned/image PDFs auto-fall back to Path B (OCR — no font matching, flat-image output, less reliable on tables).
-  </div>
-  <br>
-  <button class="run" onclick="runPdf()">Analyze PDF</button>
-</div>
-
-<div id="loading" class="loading" style="display:none;">Running pipeline...</div>
-
-<div id="results" style="display:none;">
-  <div class="grid">
-    <div class="card">
-      <h3>Stage Trace</h3>
-      <div id="stage-trace"></div>
-    </div>
-    <div class="card">
-      <h3>Risk Score</h3>
-      <div id="risk-summary"></div>
-    </div>
-    <div class="card full-width">
-      <h3>Original Text (highlighted)</h3>
-      <div class="highlighted" id="highlighted-text"></div>
-    </div>
-    <div class="card">
-      <h3>Sanitized Output</h3>
-      <pre class="sanitized" id="sanitized-output"></pre>
-    </div>
-    <div class="card">
-      <h3>Reversible Mapping</h3>
-      <div class="mapping-warning">Demo only — mapping stays internal in production, never leaves this component.</div>
-      <table class="mapping" id="mapping-table"></table>
-    </div>
-    <div class="card full-width" id="pdf-compare-card" style="display:none;">
-      <h3>PDF Before / After (page 1) — <span id="pdf-path-badge"></span></h3>
-      <div class="pdf-imgs">
-        <img id="pdf-before">
-        <img id="pdf-after">
+<body class="min-h-screen bg-slate-950 text-slate-100">
+<div class="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top,_rgba(15,118,110,0.20),_transparent_35%),radial-gradient(circle_at_bottom_right,_rgba(190,24,93,0.16),_transparent_30%)]"></div>
+<div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+  <header class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl shadow-black/30 backdrop-blur">
+    <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <div>
+        <div class="mb-2 inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold uppercase tracking-[0.24em] text-slate-300">Enterprise Security Dashboard</div>
+        <h1 class="text-3xl font-semibold tracking-tight text-white sm:text-4xl">AISPM Outbound Guard</h1>
+        <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-400">Prompt scanning, contextual risk scoring, compliance review, and human-in-the-loop PDF sanitization from one dashboard.</p>
+      </div>
+      <div class="inline-flex items-center gap-2 self-start rounded-full border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-300">
+        <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+        LLM backend: <span class="font-semibold text-white">{{ backend }}</span>
       </div>
     </div>
-  </div>
+  </header>
+
+  <nav class="mt-6 flex flex-wrap gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-2 shadow-lg shadow-black/20 backdrop-blur">
+    <button id="tab-prompt" class="tab-btn active rounded-xl px-4 py-3 text-sm font-semibold transition" data-tab="prompt">Prompt Scanner</button>
+    <button id="tab-document" class="tab-btn rounded-xl px-4 py-3 text-sm font-semibold transition" data-tab="document">Document Scanner</button>
+  </nav>
+
+  <section id="prompt-panel" class="tab-panel mt-6">
+    <div class="grid gap-6 xl:grid-cols-[1.4fr_0.9fr]">
+      <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+        <div class="mb-5 flex items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg font-semibold text-white">Prompt Scanner</h2>
+            <p class="text-sm text-slate-400">Analyze outbound text with department-aware policy scoring.</p>
+          </div>
+          <div class="rounded-full border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-slate-400">/api/v1/scan-prompt-web</div>
+        </div>
+        <div class="grid gap-4 lg:grid-cols-[1fr_220px]">
+          <div>
+            <label class="mb-2 block text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">Prompt</label>
+            <textarea id="text-input" class="min-h-44 w-full rounded-2xl border border-slate-700 bg-slate-950/80 p-4 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-cyan-500" placeholder="Paste text to analyze">Here's our production database password.
+db_password=abc123</textarea>
+          </div>
+          <div class="flex flex-col gap-4">
+            <div>
+              <label class="mb-2 block text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">Department</label>
+              <select id="prompt-department" class="w-full rounded-2xl border border-slate-700 bg-slate-950/80 px-4 py-3 text-sm text-slate-100 outline-none transition focus:border-cyan-500">
+                <option value="Finance" selected>Finance</option>
+                <option value="Engineering">Engineering</option>
+                <option value="HR">HR</option>
+              </select>
+            </div>
+            <label class="flex items-center gap-3 rounded-2xl border border-slate-700 bg-slate-950/50 px-4 py-3 text-sm text-slate-300">
+              <input type="checkbox" id="fast-mode" class="h-4 w-4 rounded border-slate-600 bg-slate-800 text-cyan-500">
+              Fast mode
+            </label>
+            <button class="rounded-2xl bg-gradient-to-r from-cyan-600 to-rose-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-sky-950/40 transition hover:brightness-110" onclick="runText()">Analyze Prompt</button>
+          </div>
+        </div>
+      </div>
+      <aside class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+        <h2 class="text-lg font-semibold text-white">Risk Summary</h2>
+        <p class="mt-1 text-sm text-slate-400">Department, score, severity, decision, and finding counts.</p>
+        <div id="prompt-risk-summary" class="mt-6 text-sm text-slate-400">Submit a prompt to see the risk meter.</div>
+      </aside>
+    </div>
+    <div id="prompt-results" class="mt-6 hidden space-y-6">
+      <div class="grid gap-6 xl:grid-cols-2">
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Risk Meter</h3>
+          <div id="prompt-risk-meter" class="mt-5"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Policy Violations</h3>
+          <div id="prompt-violations-list" class="mt-4 space-y-3"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Stage Trace</h3>
+          <div id="prompt-stage-trace" class="mt-4 space-y-3"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Business Context Engine Output</h3>
+          <div id="prompt-business-context" class="mt-4 flex flex-wrap gap-2"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Policy Match Trace</h3>
+          <div id="prompt-policy-trace" class="mt-4 space-y-3"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Analysis Latency</h3>
+          <div id="prompt-latencies" class="mt-4"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Sanitized Output</h3>
+          <pre class="mt-4 whitespace-pre-wrap rounded-2xl border border-slate-800 bg-slate-950/80 p-4 text-sm text-slate-200" id="prompt-sanitized-output"></pre>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Reversible Mapping</h3>
+          <div class="mt-2 text-xs text-amber-300">Demo only — mapping stays internal in production.</div>
+          <table class="mt-4 w-full text-sm text-slate-300" id="prompt-mapping-table"></table>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Original Text</h3>
+          <div id="prompt-highlighted-text" class="mt-4 whitespace-pre-wrap rounded-2xl border border-slate-800 bg-slate-950/80 p-4 font-mono text-sm leading-7 text-slate-100"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="document-panel" class="tab-panel mt-6 hidden">
+    <div class="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
+      <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+        <div class="mb-5 flex items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg font-semibold text-white">Document Scanner</h2>
+            <p class="text-sm text-slate-400">Review findings, confirm redactions, preview the sanitized PDF, then generate the final file.</p>
+          </div>
+          <div class="rounded-full border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-slate-400">HITL PDF workflow</div>
+        </div>
+        <div class="grid gap-4 lg:grid-cols-[1fr_220px]">
+          <div>
+            <label class="mb-2 block text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">PDF Upload</label>
+            <input id="pdf-input" type="file" accept="application/pdf" class="block w-full cursor-pointer rounded-2xl border border-slate-700 bg-slate-950/80 px-4 py-3 text-sm text-slate-300 file:mr-4 file:rounded-xl file:border-0 file:bg-slate-700 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-slate-600">
+          </div>
+          <div class="flex flex-col gap-4">
+            <div>
+              <label class="mb-2 block text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">Department</label>
+              <select id="pdf-department" class="w-full rounded-2xl border border-slate-700 bg-slate-950/80 px-4 py-3 text-sm text-slate-100 outline-none transition focus:border-cyan-500">
+                <option value="Finance" selected>Finance</option>
+                <option value="Engineering">Engineering</option>
+                <option value="HR">HR</option>
+              </select>
+            </div>
+            <button class="rounded-2xl bg-gradient-to-r from-cyan-600 to-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-cyan-950/40 transition hover:brightness-110" onclick="scanPdfPreview()">Scan Document</button>
+          </div>
+        </div>
+      </div>
+      <aside class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+        <h2 class="text-lg font-semibold text-white">Risk Summary</h2>
+        <p class="mt-1 text-sm text-slate-400">Department, score, severity, decision, and redaction counts.</p>
+        <div id="pdf-risk-summary" class="mt-6 text-sm text-slate-400">Upload a PDF to start the checklist.</div>
+      </aside>
+    </div>
+
+    <div id="pdf-workflow" class="mt-6 hidden space-y-6">
+      <div class="grid gap-6 xl:grid-cols-2">
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Risk Meter</h3>
+          <div id="pdf-risk-meter" class="mt-5"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Review Checklist</h3>
+              <p class="mt-1 text-sm text-slate-500">Mandatory findings are locked; optional findings are checked by default and can be removed.</p>
+            </div>
+            <div class="flex flex-wrap gap-2 text-xs text-slate-300">
+              <span class="rounded-full border border-emerald-900/40 bg-emerald-500/10 px-3 py-1">SAFE = Green</span>
+              <span class="rounded-full border border-amber-900/40 bg-amber-500/10 px-3 py-1">MEDIUM = Amber</span>
+              <span class="rounded-full border border-rose-900/40 bg-rose-500/10 px-3 py-1">CRITICAL = Red</span>
+            </div>
+          </div>
+          <div class="mt-4 overflow-hidden rounded-2xl border border-slate-800">
+            <table class="min-w-full divide-y divide-slate-800 text-left text-sm">
+              <thead class="bg-slate-950/70 text-xs uppercase tracking-[0.18em] text-slate-400">
+                <tr>
+                  <th class="px-4 py-3">Select</th>
+                  <th class="px-4 py-3">Category</th>
+                  <th class="px-4 py-3">Matched text</th>
+                  <th class="px-4 py-3">Risk score</th>
+                  <th class="px-4 py-3">Reason</th>
+                  <th class="px-4 py-3">Mandatory</th>
+                </tr>
+              </thead>
+              <tbody id="pdf-checklist" class="divide-y divide-slate-800 bg-slate-900/40"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Compliance Status</h3>
+          <div id="pdf-compliance-status" class="mt-4 space-y-3 text-sm text-slate-400"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Audit Summary</h3>
+          <div id="pdf-audit-summary" class="mt-4 space-y-3 text-sm text-slate-400"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Document Statistics</h3>
+          <div id="pdf-document-stats" class="mt-4"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Stage Trace</h3>
+          <div id="pdf-stage-trace" class="mt-4 space-y-3"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Business Context Engine Output</h3>
+          <div id="pdf-business-context" class="mt-4 flex flex-wrap gap-2"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur xl:col-span-2">
+          <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Policy Match Trace</h3>
+          <div id="pdf-policy-trace" class="mt-4 space-y-3"></div>
+        </div>
+      </div>
+
+      <div class="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl shadow-black/20 backdrop-blur">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Preview PDF</h3>
+            <p class="mt-1 text-sm text-slate-500">Original PDF ↓ Sanitized Preview</p>
+          </div>
+          <div class="flex flex-wrap gap-3">
+            <button class="rounded-2xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-700" onclick="backToChecklist()">Back to Checklist</button>
+            <button class="rounded-2xl bg-gradient-to-r from-cyan-600 to-rose-600 px-4 py-2 text-sm font-semibold text-white transition hover:brightness-110" onclick="previewRedactedPdf()">Preview Sanitized PDF</button>
+            <button class="rounded-2xl bg-gradient-to-r from-emerald-600 to-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:brightness-110" onclick="generateFinalPdf()">Generate Final PDF</button>
+          </div>
+        </div>
+        <div class="mt-4 grid gap-4 xl:grid-cols-2">
+          <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
+            <div class="mb-2 text-xs uppercase tracking-[0.18em] text-slate-500">Original PDF</div>
+            <iframe id="original-pdf-frame" class="h-[32rem] w-full rounded-xl border border-slate-800 bg-white"></iframe>
+          </div>
+          <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
+            <div class="mb-2 text-xs uppercase tracking-[0.18em] text-slate-500">Sanitized Preview</div>
+            <iframe id="preview-pdf-frame" class="h-[32rem] w-full rounded-xl border border-slate-800 bg-white"></iframe>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="loading" class="mt-6 hidden rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3 text-sm text-cyan-300 shadow-lg shadow-black/20">Running pipeline...</div>
 </div>
 
 <script>
-document.querySelectorAll(".tab-btn").forEach(btn => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-    document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
-  });
-});
+const state = {
+  prompt: { result: null, text: "" },
+  document: { pdfFile: null, department: "Finance", previewData: null, checklist: [], originalObjectUrl: null, previewObjectUrl: null },
+};
 
-function escapeHtml(s) {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function escapeHtml(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function severityClass(severity) {
+  if (severity === "CRITICAL") return "text-rose-300 border-rose-900/40 bg-rose-500/10";
+  if (severity === "MEDIUM") return "text-amber-300 border-amber-900/40 bg-amber-500/10";
+  return "text-emerald-300 border-emerald-900/40 bg-emerald-500/10";
+}
+
+function severityGradient(severity) {
+  if (severity === "CRITICAL") return "from-rose-500 to-red-600";
+  if (severity === "MEDIUM") return "from-amber-400 to-orange-500";
+  return "from-emerald-400 to-cyan-500";
+}
+
+function setTab(tab) {
+  const promptButton = document.getElementById("tab-prompt");
+  const documentButton = document.getElementById("tab-document");
+  const promptPanel = document.getElementById("prompt-panel");
+  const documentPanel = document.getElementById("document-panel");
+  const isPrompt = tab === "prompt";
+  promptPanel.classList.toggle("hidden", !isPrompt);
+  documentPanel.classList.toggle("hidden", isPrompt);
+  promptButton.classList.toggle("active", isPrompt);
+  documentButton.classList.toggle("active", !isPrompt);
+}
+
+document.querySelectorAll(".tab-btn").forEach(btn => btn.addEventListener("click", () => setTab(btn.dataset.tab)));
+
+function renderRiskMeter(risk) {
+  const score = Math.max(0, Math.min(100, Number(risk?.final_risk_score || risk?.risk_score || 0)));
+  const tier = risk?.severity_tier || "SAFE";
+  const meterClass = severityGradient(tier);
+  return `
+    <div class="rounded-3xl border border-slate-800 bg-slate-950/70 p-5">
+      <div class="flex items-start justify-between gap-4">
+        <div><div class="text-4xl font-semibold text-white">${score}%</div><div class="mt-1 text-sm text-slate-400">Risk score percentage</div></div>
+        <div class="text-right"><div class="text-xs uppercase tracking-[0.24em] text-slate-500">Severity</div><div class="mt-1 inline-flex rounded-full border px-3 py-1 text-sm font-semibold text-white ${severityClass(tier)}">${escapeHtml(tier)}</div></div>
+      </div>
+      <div class="mt-5 h-4 overflow-hidden rounded-full bg-slate-800"><div class="h-full rounded-full bg-gradient-to-r ${meterClass}" style="width: ${score}%;"></div></div>
+      <div class="mt-3 flex items-center justify-between text-xs text-slate-400"><span>0%</span><span>100%</span></div>
+      <div class="mt-5 grid gap-3 sm:grid-cols-2 text-sm">
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-3"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Decision</div><div class="mt-1 font-semibold text-white">${escapeHtml(risk?.decision || risk?.automated_action || "ALLOWED")}</div></div>
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-3"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Level</div><div class="mt-1 font-semibold text-white">${escapeHtml(risk?.level || "low")}</div></div>
+      </div>
+      <div class="mt-4 text-sm text-slate-400">Categories: ${(risk?.categories || []).join(", ") || "none"}</div>
+    </div>
+  `;
+}
+
+function renderComplianceSummary(risk, complianceFindings, department) {
+  const mandatory = (complianceFindings || []).filter(f => f.is_mandatory).length;
+  const optional = (complianceFindings || []).filter(f => !f.is_mandatory).length;
+  return `
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Department</div><div class="mt-1 font-semibold text-white">${escapeHtml(department)}</div></div>
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Risk Score</div><div class="mt-1 font-semibold text-white">${Number(risk?.risk_score || risk?.final_risk_score || 0)}%</div></div>
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Severity</div><div class="mt-1 font-semibold text-white">${escapeHtml(risk?.severity_tier || "SAFE")}</div></div>
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Decision</div><div class="mt-1 font-semibold text-white">${escapeHtml(risk?.decision || "ALLOWED")}</div></div>
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Mandatory Findings</div><div class="mt-1 font-semibold text-rose-300">${mandatory}</div></div>
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Optional Findings</div><div class="mt-1 font-semibold text-emerald-300">${optional}</div></div>
+    </div>
+  `;
+}
+
+function renderAuditSummary(auditTrail) {
+  if (!auditTrail) return `<div class="text-sm text-slate-500">No audit summary yet.</div>`;
+  return `
+    <div class="space-y-2 text-sm text-slate-300">
+      <div><span class="text-slate-500">Department:</span> ${escapeHtml(auditTrail.department)}</div>
+      <div><span class="text-slate-500">Risk:</span> ${escapeHtml(String(auditTrail.risk_score))}</div>
+      <div><span class="text-slate-500">Severity:</span> ${escapeHtml(auditTrail.severity)}</div>
+      <div><span class="text-slate-500">Decision:</span> ${escapeHtml(auditTrail.decision)}</div>
+      <div><span class="text-slate-500">Mandatory:</span> ${auditTrail.mandatory_redactions?.length || 0}</div>
+      <div><span class="text-slate-500">Optional:</span> ${auditTrail.optional_redactions?.length || 0}</div>
+      <div><span class="text-slate-500">User-selected:</span> ${auditTrail.user_selected_redactions?.length || 0}</div>
+      <div><span class="text-slate-500">Timestamp:</span> ${escapeHtml(auditTrail.timestamp || "")}</div>
+    </div>
+  `;
+}
+
+function renderLatencySummary(latencies) {
+  if (!latencies) return `<div class="text-sm text-slate-500">No latency data available.</div>`;
+  const entries = Object.entries(latencies).filter(([key]) => key.endsWith("_ms"));
+  return `
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      ${entries.map(([key, value]) => `
+        <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+          <div class="text-xs uppercase tracking-[0.22em] text-slate-500">${escapeHtml(key.replace(/_/g, " "))}</div>
+          <div class="mt-1 text-lg font-semibold text-white">${Number(value || 0).toFixed(2)} ms</div>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+function renderBusinessContext(concepts) {
+  if (!concepts || !concepts.length) return `<div class="text-sm text-slate-500">No semantic concepts extracted.</div>`;
+  return concepts.map((concept, index) => {
+    const label = typeof concept === "string" ? concept : (concept.category || concept.concept || concept.text || JSON.stringify(concept));
+    const badgeClass = index % 2 === 0
+      ? "border-cyan-900/40 bg-cyan-500/10 text-cyan-200"
+      : "border-emerald-900/40 bg-emerald-500/10 text-emerald-200";
+    return `<span class="rounded-full border px-3 py-1 text-xs font-semibold ${badgeClass}">${escapeHtml(label)}</span>`;
+  }).join("");
+}
+
+function renderPolicyTrace(violations) {
+  if (!violations || !violations.length) return `<div class="rounded-2xl border border-slate-800 bg-slate-950/60 px-4 py-5 text-sm text-slate-500">No policy trace returned.</div>`;
+  return violations.map((violation) => `
+    <div class="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <div class="text-sm font-semibold text-white">${escapeHtml(violation.concept || violation.category || "Unknown concept")}</div>
+          <div class="mt-1 text-xs text-slate-400">Policy: ${escapeHtml(violation.policy || violation.policy_category || "Global")} · Weight: ${Number(violation.weight ?? violation.policy_weight ?? 0)}</div>
+        </div>
+        <div class="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-semibold text-slate-200">Trace</div>
+      </div>
+    </div>
+  `).join("");
+}
+
+function renderDocumentStats(stats) {
+  if (!stats) return `<div class="text-sm text-slate-500">No document statistics available.</div>`;
+  return `
+    <div class="grid gap-3 sm:grid-cols-2">
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Pages</div><div class="mt-1 font-semibold text-white">${Number(stats.pages || 0)}</div></div>
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Findings</div><div class="mt-1 font-semibold text-white">${Number(stats.findings_count || 0)}</div></div>
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Mandatory</div><div class="mt-1 font-semibold text-rose-300">${Number(stats.mandatory_findings || 0)}</div></div>
+      <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Optional</div><div class="mt-1 font-semibold text-emerald-300">${Number(stats.optional_findings || 0)}</div></div>
+    </div>
+  `;
+}
+
+function renderStageTrace(stageTrace) {
+  return (stageTrace || []).map(stage => `
+    <div class="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-sm font-semibold text-cyan-300">${escapeHtml(stage.stage)}</span>
+        <span class="text-xs uppercase tracking-[0.18em] text-slate-500">${(stage.matches || []).length} match(es)</span>
+      </div>
+      <div class="mt-3 flex flex-wrap gap-2">${(stage.matches || []).map(match => `<span class="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300">${escapeHtml(match.text || match.category || JSON.stringify(match.categories || []))}</span>`).join("")}</div>
+    </div>
+  `).join("");
+}
+
+function renderViolations(violations) {
+  if (!violations || !violations.length) return `<div class="rounded-2xl border border-slate-800 bg-slate-950/60 px-4 py-5 text-sm text-slate-500">No policy violations returned.</div>`;
+  return violations.map(v => `
+    <div class="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <div class="text-sm font-semibold text-white">${escapeHtml(v.category || v.policy_category || v.concept || "Unknown")}</div>
+          <div class="mt-1 text-xs text-slate-400">${escapeHtml(v.reason || v.trigger_content || v.violation_type || v.policy || "Policy match")}</div>
+        </div>
+        <div class="rounded-full border border-rose-900/40 bg-rose-500/10 px-3 py-1 text-xs font-semibold text-rose-200">${Number(v.score ?? v.weight ?? v.policy_weight ?? 0)} pts</div>
+      </div>
+      <div class="mt-3 text-sm text-slate-300">${escapeHtml(v.text || v.matched_text || v.redacted_match || "")}</div>
+    </div>
+  `).join("");
+}
+
+function renderChecklist(findings) {
+  return (findings || []).map((finding, index) => {
+    const mandatory = !!finding.is_mandatory;
+    const checked = mandatory ? "checked disabled" : "checked";
+    const badgeClass = mandatory ? "border-rose-900/40 bg-rose-500/10 text-rose-200" : "border-emerald-900/40 bg-emerald-500/10 text-emerald-200";
+    return `
+      <tr class="align-top">
+        <td class="px-4 py-4"><input type="checkbox" class="pdf-redact-checkbox h-4 w-4 rounded border-slate-600 bg-slate-800 text-cyan-500" data-index="${index}" ${checked}></td>
+        <td class="px-4 py-4"><div class="flex flex-wrap items-center gap-2"><span class="font-semibold text-white">${escapeHtml(finding.category)}</span>${mandatory ? `<span class="rounded-full border ${badgeClass} px-2 py-1 text-xs font-semibold">🔒 Mandatory</span>` : `<span class="rounded-full border ${badgeClass} px-2 py-1 text-xs font-semibold">Optional</span>`}</div></td>
+        <td class="px-4 py-4 text-slate-300">${escapeHtml(finding.text)}</td>
+        <td class="px-4 py-4 text-slate-300">${Number(finding.score ?? 0)}%</td>
+        <td class="px-4 py-4 text-slate-300">${escapeHtml(finding.reason || "")}</td>
+        <td class="px-4 py-4"><span class="rounded-full border ${badgeClass} px-3 py-1 text-xs font-semibold">${mandatory ? "Mandatory" : "Optional"}</span></td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function renderMapping(mapping) {
+  return Object.entries(mapping || {}).map(([placeholder, value]) => `<tr><td class="py-1 pr-2 font-mono text-xs text-slate-400">${escapeHtml(placeholder)}</td><td class="py-1 pr-2 text-slate-500">&rarr;</td><td class="py-1 text-slate-200">${escapeHtml(value)}</td></tr>`).join("");
 }
 
 function renderHighlighted(text, findings) {
-  const sorted = [...findings].sort((a, b) => a.start - b.start);
+  const sorted = [...(findings || [])].sort((a, b) => a.start - b.start);
   let out = "";
   let cursor = 0;
-  for (const f of sorted) {
-    if (f.start < cursor) continue;
-    out += escapeHtml(text.slice(cursor, f.start));
-    out += `<mark class="mark-${f.category}" title="${f.category} · ${f.stage} · risk:${f.risk}">${escapeHtml(text.slice(f.start, f.end))}</mark>`;
-    cursor = f.end;
+  for (const finding of sorted) {
+    if (finding.start < cursor) continue;
+    out += escapeHtml(text.slice(cursor, finding.start));
+    out += `<mark class="rounded bg-rose-500/20 px-1.5 py-0.5 text-rose-100" title="${escapeHtml(finding.category)} · ${escapeHtml(finding.stage)}">${escapeHtml(text.slice(finding.start, finding.end))}</mark>`;
+    cursor = finding.end;
   }
   out += escapeHtml(text.slice(cursor));
   return out;
 }
 
-function renderStageTrace(stageTrace) {
-  return stageTrace.map(s => `
-    <div class="stage-row">
-      <span class="stage-name">${s.stage}</span>
-      <span class="stage-count">${s.matches.length} match(es)</span>
-    </div>
-    <div class="match-list">
-      ${s.matches.map(m => `<span class="match-chip">${escapeHtml(m.text || m.category || '')}</span>`).join("")}
-    </div>
-  `).join("");
-}
-
-function renderRisk(risk, docFlag) {
-  let html = `<span class="risk-badge risk-${risk.level}">${risk.level.toUpperCase()}</span>`;
-  html += `<div style="margin-top:8px; font-size:12px; color:#9aa0ab;">Categories: ${risk.categories.join(", ") || "none"}</div>`;
-  if (risk.co_occurrence_flags.length) {
-    html += risk.co_occurrence_flags.map(f => `<div class="co-flag">Co-occurrence: ${escapeHtml(f.reason)}</div>`).join("");
-  }
-  html += `<div class="doc-flag ${docFlag.flagged ? 'on' : 'off'}">
-    Document-level flag: ${docFlag.flagged ? 'YES — ' + (docFlag.categories || []).join(", ") : 'none'}
-    ${docFlag.reason ? '<br>' + escapeHtml(docFlag.reason) : ''}
-  </div>`;
-  return html;
-}
-
-function renderMapping(mapping) {
-  return Object.entries(mapping).map(([ph, val]) =>
-    `<tr><td>${escapeHtml(ph)}</td><td>&rarr;</td><td>${escapeHtml(val)}</td></tr>`
-  ).join("");
-}
-
-function showResults(data, text) {
-  document.getElementById("results").style.display = "block";
-  document.getElementById("stage-trace").innerHTML = renderStageTrace(data.stage_trace);
-  document.getElementById("risk-summary").innerHTML = renderRisk(data.risk, data.document_flag);
-  document.getElementById("highlighted-text").innerHTML = renderHighlighted(text, data.risk.findings);
-  document.getElementById("sanitized-output").textContent = data.sanitized_text;
-  document.getElementById("mapping-table").innerHTML = renderMapping(data.mapping);
+function renderPromptResults(data, text) {
+  document.getElementById("prompt-results").classList.remove("hidden");
+  document.getElementById("prompt-risk-summary").innerHTML = renderComplianceSummary(data.risk, data.risk.findings || [], document.getElementById("prompt-department").value);
+  document.getElementById("prompt-risk-meter").innerHTML = renderRiskMeter(data.risk);
+  document.getElementById("prompt-violations-list").innerHTML = renderViolations(data.policy_violations || data.risk?.violations || []);
+  document.getElementById("prompt-stage-trace").innerHTML = renderStageTrace(data.stage_trace);
+  document.getElementById("prompt-business-context").innerHTML = renderBusinessContext(data.business_context_output || []);
+  document.getElementById("prompt-policy-trace").innerHTML = renderPolicyTrace(data.policy_match_trace || data.risk?.violations || []);
+  document.getElementById("prompt-latencies").innerHTML = renderLatencySummary(data.latencies || {});
+  document.getElementById("prompt-sanitized-output").textContent = data.sanitized_text || "";
+  document.getElementById("prompt-mapping-table").innerHTML = renderMapping(data.mapping);
+  document.getElementById("prompt-highlighted-text").innerHTML = renderHighlighted(text, data.risk?.findings || []);
 }
 
 async function runText() {
   const text = document.getElementById("text-input").value;
-  document.getElementById("loading").style.display = "block";
-  document.getElementById("pdf-compare-card").style.display = "none";
+  const department = document.getElementById("prompt-department").value;
   const fastMode = document.getElementById("fast-mode").checked;
-  const resp = await fetch("/analyze", {
-    method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({text, fast_mode: fastMode})
+  document.getElementById("loading").classList.remove("hidden");
+  const response = await fetch("/api/v1/scan-prompt-web", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ raw_prompt: text, department, fast_mode: fastMode }),
   });
-  const data = await resp.json();
-  document.getElementById("loading").style.display = "none";
-  showResults(data, text);
+  const data = await response.json();
+  document.getElementById("loading").classList.add("hidden");
+  renderPromptResults(data, text);
 }
 
-async function runPdf() {
+async function scanPdfPreview() {
   const fileInput = document.getElementById("pdf-input");
-  if (!fileInput.files.length) { alert("choose a PDF first"); return; }
+  if (!fileInput.files.length) { alert("Choose a PDF first."); return; }
+  const pdfFile = fileInput.files[0];
+  state.document.pdfFile = pdfFile;
+  state.document.department = document.getElementById("pdf-department").value;
+
   const form = new FormData();
-  form.append("file", fileInput.files[0]);
-  form.append("fast_mode", document.getElementById("fast-mode-pdf").checked);
-  document.getElementById("loading").style.display = "block";
-  const resp = await fetch("/analyze-pdf", { method: "POST", body: form });
-  const data = await resp.json();
-  document.getElementById("loading").style.display = "none";
-  showResults(data, data.sanitized_text_source || "");
-  // for PDF path, highlight box uses server sanitized/original mapping context — show sanitized text instead
-  document.getElementById("highlighted-text").innerHTML = "(highlighted view is text-channel only — see before/after PDF render below)";
-  document.getElementById("pdf-compare-card").style.display = "block";
-  const pathLabel = data.path || "unknown";
-  const badge = document.getElementById("pdf-path-badge");
-  badge.textContent = "Path " + pathLabel;
-  badge.style.color = pathLabel.startsWith("B") ? "#e0a458" : "#58e08c";
-  document.getElementById("pdf-before").src = "data:image/png;base64," + data.before_png_b64;
-  document.getElementById("pdf-after").src = "data:image/png;base64," + data.after_png_b64;
+  form.append("file", pdfFile);
+  form.append("department", state.document.department);
+
+  document.getElementById("loading").classList.remove("hidden");
+  const response = await fetch("/api/v1/scan-pdf-preview", { method: "POST", body: form });
+  const data = await response.json();
+  document.getElementById("loading").classList.add("hidden");
+
+  if (!response.ok) { alert(data.error || "PDF preview failed"); return; }
+
+  state.document.previewData = data;
+  state.document.checklist = data.findings || [];
+  document.getElementById("pdf-workflow").classList.remove("hidden");
+  document.getElementById("pdf-risk-summary").innerHTML = renderComplianceSummary(data, data.findings || [], state.document.department);
+  document.getElementById("pdf-risk-meter").innerHTML = renderRiskMeter({ final_risk_score: data.risk_score, severity_tier: data.severity_tier, decision: data.decision, level: data.severity_tier === "CRITICAL" ? "high" : data.severity_tier === "MEDIUM" ? "medium" : "low" });
+  document.getElementById("pdf-checklist").innerHTML = renderChecklist(state.document.checklist);
+  document.getElementById("pdf-compliance-status").innerHTML = `<div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div class="text-xs uppercase tracking-[0.22em] text-slate-500">Compliance Status</div><div class="mt-2 text-sm text-slate-300">Mandatory findings are locked for redaction. Optional findings default to selected and can be removed before preview or final export.</div></div>`;
+  document.getElementById("pdf-audit-summary").innerHTML = renderAuditSummary(data.audit_trail);
+  document.getElementById("pdf-document-stats").innerHTML = renderDocumentStats(data.document_stats || {});
+  document.getElementById("pdf-stage-trace").innerHTML = renderStageTrace(data.stage_trace || [{ stage: "scan_pdf_preview", matches: data.findings || [] }]);
+  document.getElementById("pdf-business-context").innerHTML = renderBusinessContext(data.business_context_output || []);
+  document.getElementById("pdf-policy-trace").innerHTML = renderPolicyTrace(data.policy_match_trace || []);
+
+  const originalUrl = URL.createObjectURL(pdfFile);
+  document.getElementById("original-pdf-frame").src = originalUrl;
+  document.getElementById("preview-pdf-frame").src = "about:blank";
+  state.document.originalObjectUrl = originalUrl;
+  state.document.previewObjectUrl = null;
+}
+
+function getSelectedPdfRedactions() {
+  return Array.from(document.querySelectorAll(".pdf-redact-checkbox"))
+    .map((checkbox) => ({ checkbox, item: state.document.checklist[Number(checkbox.dataset.index)] }))
+    .filter(({ checkbox, item }) => checkbox.checked && item)
+    .map(({ item }) => ({ text: item.text, category: item.category, is_mandatory: !!item.is_mandatory, score: item.score, reason: item.reason }));
+}
+
+function backToChecklist() {
+  document.getElementById("preview-pdf-frame").src = "about:blank";
+  state.document.previewObjectUrl = null;
+}
+
+async function previewRedactedPdf() {
+  if (!state.document.pdfFile) { alert("Scan a PDF first."); return; }
+  const selected = getSelectedPdfRedactions();
+  if (!selected.length) { alert("Select at least one redaction."); return; }
+
+  const form = new FormData();
+  form.append("file", state.document.pdfFile);
+  form.append("department", state.document.department);
+  form.append("redact_list", JSON.stringify(selected));
+
+  document.getElementById("loading").classList.remove("hidden");
+  const response = await fetch("/api/v1/preview-redacted-pdf", { method: "POST", body: form });
+  const blob = await response.blob();
+  document.getElementById("loading").classList.add("hidden");
+
+  if (!response.ok) { alert("Failed to build preview PDF."); return; }
+
+  if (state.document.previewObjectUrl) URL.revokeObjectURL(state.document.previewObjectUrl);
+  const previewUrl = URL.createObjectURL(blob);
+  state.document.previewObjectUrl = previewUrl;
+  document.getElementById("preview-pdf-frame").src = previewUrl;
+}
+
+async function generateFinalPdf() {
+  if (!state.document.pdfFile) { alert("Scan a PDF first."); return; }
+  const selected = getSelectedPdfRedactions();
+  if (!selected.length) { alert("Select at least one redaction."); return; }
+
+  const form = new FormData();
+  form.append("file", state.document.pdfFile);
+  form.append("department", state.document.department);
+  form.append("redact_list", JSON.stringify(selected));
+
+  document.getElementById("loading").classList.remove("hidden");
+  const response = await fetch("/api/v1/generate-redacted-pdf", { method: "POST", body: form });
+  const blob = await response.blob();
+  document.getElementById("loading").classList.add("hidden");
+
+  if (!response.ok) { alert("Failed to generate redacted PDF."); return; }
+
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const match = disposition.match(/filename=\"?([^\"]+)\"?/i);
+  const filename = match ? match[1] : "redacted.pdf";
+  const downloadUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = downloadUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
 }
 </script>
-
 </body>
 </html>

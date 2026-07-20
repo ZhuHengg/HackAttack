@@ -322,7 +322,7 @@ def process_prompt_intercept(
         return _unapproved_tool_payload(scan_id, target_ai_tool, raw_text)
 
     combined_text, attachment_errors = _combined_prompt_with_attachments(raw_text, files)
-    result = analyze(combined_text)
+    result = analyze(combined_text, department=department)
     session = SanitizationSession()
     sanitized = session.sanitize(combined_text, result.risk.findings)
     real_to_placeholder = {real: placeholder for placeholder, real in sanitized.mapping.items()}
